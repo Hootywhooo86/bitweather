@@ -25,13 +25,20 @@ object LocationWatch {
         PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
     )
 
+    /** Registered already in this process? Re-registering would reset the 500 m baseline every time. */
+    private var on = false
+
+    @Synchronized
     @SuppressLint("MissingPermission")
     fun start(ctx: Context) {
         val lm = ctx.getSystemService(LocationManager::class.java) ?: return
         if (!Prefs.followGps || !LocationHelper.hasPermission(ctx) || !LocationHelper.hasBackground(ctx)) {
             runCatching { lm.removeUpdates(pi(ctx)) }
+            on = false
             return
         }
+        if (on) return
+        on = true
         for (p in listOf(LocationManager.PASSIVE_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             if (p != LocationManager.PASSIVE_PROVIDER && runCatching { !lm.isProviderEnabled(p) }.getOrDefault(true)) continue
             runCatching { lm.requestLocationUpdates(p, 5 * 60_000L, 500f, pi(ctx)) }

@@ -44,8 +44,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 fun MainScreen(refresh: (Boolean) -> Unit) {
@@ -69,13 +67,13 @@ private fun TopBar(refresh: (Boolean) -> Unit) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (p.gps) { Glyph("pin", 12.dp, C.orange); Spacer(Modifier.width(6.dp)) }
-                T(p.name.uppercase(), 18.sp, C.purple, lines = 1, bold = true)
+                T(p.name.uppercase(), 18.sp, C.purple, lines = 1)
             }
             T(
                 when {
                     Model.loading && b == null -> "Loading…"
                     Model.status != null -> Model.status!!
-                    b != null -> "${if (p.admin.isNotBlank()) p.admin + " · " else ""}Updated ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(b.fetchedAt))} · every 10 min"
+                    b != null -> "${if (p.admin.isNotBlank()) p.admin + " · " else ""}Updated ${Fmt.time(b.fetchedAt)} · every 10 min"
                     else -> ""
                 }, 11.sp, C.dim, lines = 1,
             )
@@ -105,10 +103,10 @@ private fun HomeScreen() {
         BoxWithConstraints(Modifier.fillMaxWidth().panel().clip(Corners)) {
             val scale = 3
             val sw = (maxWidth.value / scale).toInt() + 1
-            Scene(SceneArt.specFor(w), sw, sw * 9 / 16, scale)
+            Scene(SceneArt.specFor(b), sw, sw * 9 / 16, scale)
             Column(Modifier.padding(16.dp)) {
                 Row {
-                    T(Fmt.t(c.temp).removeSuffix("°"), 56.sp, C.ink, shadow = true, bold = true)
+                    T(Fmt.t(c.temp).removeSuffix("°"), 56.sp, C.ink, shadow = true)
                     Glyph("degree", 14.dp, C.ink, Modifier.padding(start = 4.dp, top = 14.dp))
                 }
                 T(Wmo.name(c.code), 18.sp, C.ink, shadow = true)
@@ -122,7 +120,7 @@ private fun HomeScreen() {
                 val col = when (a.type) { "warning" -> C.red; "watch" -> C.orange; "custom" -> C.purple; else -> C.yellow }
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).background(C.panel2)) {
                     Box(Modifier.width(5.dp).height(40.dp).background(col))
-                    Column(Modifier.padding(6.dp)) { T(a.title, 13.sp, bold = true); T(a.name, 11.sp, C.dim, lines = 2) }
+                    Column(Modifier.padding(6.dp)) { T(a.title, 13.sp); T(a.name, 11.sp, C.dim, lines = 2) }
                 }
             }
         }
@@ -145,7 +143,7 @@ private fun HomeScreen() {
                     "Pressure" to "${Fmt.pr(c.pressure)} ${Config.units.pressure}", "Visibility" to Fmt.dist(c.visibility).let { "${it.first} ${it.second}" },
                     "Sunrise" to Fmt.clock(w.daily.sunrise.getOrElse(d) { "" }), "Sunset" to Fmt.clock(w.daily.sunset.getOrElse(d) { "" }),
                 )) {
-                    Column(Modifier.width(128.dp).background(C.panel2).padding(6.dp)) { T(k, 11.sp, C.dim); T(v, 14.sp, bold = true) }
+                    Column(Modifier.width(128.dp).background(C.panel2).padding(6.dp)) { T(k, 11.sp, C.dim); T(v, 14.sp) }
                 }
             }
         }
@@ -153,7 +151,7 @@ private fun HomeScreen() {
             val m = Derive.moon()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MoonIcon(m.phase, 2)
-                Column(Modifier.padding(start = 12.dp)) { T(m.name, 14.sp, bold = true); T("${m.illum}% lit · full moon ${if (m.nextFull == 0) "tonight" else "in ${m.nextFull} days"}", 12.sp, C.dim) }
+                Column(Modifier.padding(start = 12.dp)) { T(m.name, 14.sp); T("${m.illum}% lit · full moon ${if (m.nextFull == 0) "tonight" else "in ${m.nextFull} days"}", 12.sp, C.dim) }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -163,7 +161,7 @@ private fun HomeScreen() {
 @Composable
 private fun Card(glyph: String, title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().panel().padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) { Glyph(glyph, 12.dp, C.purple); Spacer(Modifier.width(8.dp)); T(title, 12.sp, C.orange, bold = true) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Glyph(glyph, 12.dp, C.purple); Spacer(Modifier.width(8.dp)); T(title, 12.sp, C.orange) }
         Spacer(Modifier.height(8.dp))
         content()
     }
@@ -173,7 +171,7 @@ private fun Card(glyph: String, title: String, content: @Composable () -> Unit) 
 private fun Field(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     BasicTextField(
         value, onChange, modifier.panel(C.panel).padding(10.dp),
-        textStyle = TextStyle(fontFamily = Pixel, fontSize = 14.sp, color = C.ink), cursorBrush = SolidColor(C.purple), singleLine = true,
+        textStyle = TextStyle(fontFamily = Pixel, fontSize = 14.sp * FONT_SCALE, color = C.ink), cursorBrush = SolidColor(C.purple), singleLine = true,
         decorationBox = { inner -> Box { if (value.isEmpty()) T(placeholder, 14.sp, C.mute); inner() } },
     )
 }
@@ -201,7 +199,7 @@ private fun PlacesScreen(refresh: (Boolean) -> Unit) {
         PxButton("USE MY LOCATION", glyph = "pin") {
             scope.launch { Model.followLocation = true; Model.save(); refresh(true); Model.activeId = Model.home().id; Model.save(); Model.screen = "home" }
         }
-        T("YOUR PLACES", 12.sp, C.orange, Modifier.padding(top = 8.dp), bold = true)
+        T("YOUR PLACES", 12.sp, C.orange, Modifier.padding(top = 8.dp))
         Model.places.toList().forEachIndexed { i, p ->
             val cb = Model.cached(p.id)
             Row(Modifier.fillMaxWidth().panel(edge = if (p.id == Model.activeId) C.purple else C.edge).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -229,7 +227,7 @@ private fun SettingsScreen() {
     @Suppress("UNUSED_VARIABLE") val t = Model.tick
     val u = Config.units
     @Composable
-    fun Section(s: String) = T(s, 12.sp, C.orange, Modifier.padding(top = 14.dp, bottom = 6.dp), bold = true)
+    fun Section(s: String) = T(s, 12.sp, C.orange, Modifier.padding(top = 14.dp, bottom = 6.dp))
     @Composable
     fun opt(get: () -> String, set: (String) -> Unit, vararg choices: Pair<String, String>) =
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

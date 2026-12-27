@@ -23,6 +23,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -38,8 +39,8 @@ import com.hootywhooo86.bitweather.data.WeatherBundle
 import com.hootywhooo86.bitweather.data.Wmo
 import com.hootywhooo86.bitweather.data.at
 import com.hootywhooo86.bitweather.pixel.SceneArt
-import java.text.DateFormat
-import java.util.Date
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -60,15 +61,16 @@ fun DesktopWidget(w: DeskWidget) {
     val state = rememberDialogState(position = WindowPosition(w.x.dp, w.y.dp), size = DpSize(wd.dp, ht.dp))
     LaunchedEffect(w.size) { state.size = DpSize(wd.dp, ht.dp) }
     LaunchedEffect(state) {
-        snapshotFlow { state.position }.collect { p ->
+        snapshotFlow { state.position }.collectLatest { p ->
             // look the widget up by id: resizing replaces the list entry with a copy
             if (p is WindowPosition.Absolute) Model.widgets.firstOrNull { it.id == w.id }?.let { cur ->
-                cur.x = p.x.value.roundToInt(); cur.y = p.y.value.roundToInt(); Model.save()
+                cur.x = p.x.value.roundToInt(); cur.y = p.y.value.roundToInt()
+                delay(400); Model.save() // once, when the drag settles
             }
         }
     }
     DialogWindow(
-        onCloseRequest = { Model.widgets.remove(w); Model.save() }, state = state, title = "Bitweather",
+        onCloseRequest = { Model.widgets.removeAll { it.id == w.id }; Model.save() }, state = state, title = "Bitweather",
         undecorated = true, transparent = true, resizable = false,
     ) {
         LaunchedEffect(w.onTop) { window.isAlwaysOnTop = w.onTop }
@@ -82,7 +84,7 @@ fun DesktopWidget(w: DeskWidget) {
                     val i = Model.widgets.indexOf(w); if (i >= 0) { Model.widgets[i] = w.copy(onTop = !w.onTop); Model.save() }
                 },
                 ContextMenuItem("Open Bitweather") { Model.mainOpen = true },
-                ContextMenuItem("Remove widget") { Model.widgets.remove(w); Model.save() },
+                ContextMenuItem("Remove widget") { Model.widgets.removeAll { it.id == w.id }; Model.save() },
             )
         }) {
             WindowDraggableArea { WidgetFace(w.type, w.size, Model.cached(Model.home().id)) }
@@ -98,7 +100,7 @@ fun WidgetFace(type: String, size: String, b: WeatherBundle?) {
     Box(Modifier.size(wd.dp, ht.dp).panel().clip(Corners)) {
         if (b == null) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                T("BITWEATHER", 15.sp, C.purple, bold = true); T("Loading weather…", 12.sp, C.dim)
+                T("BITWEATHER", 15.sp, C.purple); T("Loading weather…", 12.sp, C.dim)
             }
             return@Box
         }
@@ -115,49 +117,47 @@ fun WidgetFace(type: String, size: String, b: WeatherBundle?) {
 private fun Header(b: WeatherBundle, title: String, color: Color = C.orange, shadow: Boolean = false) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (b.place.gps) { Glyph("pin", 10.dp, C.orange); Spacer(Modifier.width(5.dp)) }
-        T(title, 12.sp, color, Modifier.weight(1f), lines = 1, shadow = shadow, bold = true)
-        T(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(b.fetchedAt)), 11.sp, C.dim, shadow = shadow)
+        T(title, 12.sp, color, Modifier.weight(1f), lines = 1, shadow = shadow)
+        T(Fmt.time(b.fetchedAt), 11.sp, if (shadow) C.ink else C.dim, shadow = shadow)
     }
 }
 
 @Composable
 private fun NowFace(b: WeatherBundle, size: String, wd: Int, ht: Int) {
     val w = b.weather; val c = w.current; val d = w.d0()
-    // the 128-pixel landscape behind everything (2 dp per art pixel)
-    Scene(SceneArt.specFor(w), wd / 2 + 1, ht / 2 + 1, 2)
+    // the 128-pixel landscape (2 dp per art pixel); on the large size the forecast gets its own panel below it
+    val sceneH = if (size == "L") 176 else ht
+    Scene(SceneArt.specFor(b), wd / 2 + 1, sceneH / 2 + if (size == "L") 0 else 1, 2)
     Column(Modifier.fillMaxSize().padding(10.dp)) {
         Header(b, b.place.name.uppercase(), C.ink, shadow = true)
         val alerts = Derive.allAlerts(b)
         if (alerts.isNotEmpty() && size != "S") {
             val a = alerts[0]
             val col = when (a.type) { "warning" -> C.red; "watch" -> C.orange; "custom" -> C.purple; else -> C.yellow }
-            val blink = (a.type == "warning" || a.type == "watch") && Model.animate && Model.frame % 8 >= 4
+            val alarm = (a.type == "warning" || a.type == "watch") && Model.animate
             Row(Modifier.padding(top = 4.dp).fillMaxWidth().background(Color(0xCC0D0D1A)), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(4.dp, 18.dp).background(if (blink) col.copy(alpha = 0.3f) else col))
+                Box(Modifier.size(4.dp, 18.dp).drawBehind { drawRect(if (alarm && Model.frame % 8 >= 4) col.copy(alpha = 0.3f) else col) })
                 T("  " + a.title + if (alerts.size > 1) "  +${alerts.size - 1}" else "", 11.sp, C.ink, lines = 1)
             }
         }
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Top) {
-                    T(Fmt.t(c.temp).removeSuffix("°"), if (size == "S") 30.sp else 40.sp, C.ink, shadow = true, bold = true)
+                    T(Fmt.t(c.temp).removeSuffix("°"), if (size == "S") 30.sp else 40.sp, C.ink, shadow = true)
                     Glyph("degree", if (size == "S") 8.dp else 10.dp, C.ink, Modifier.padding(start = 3.dp, top = 8.dp))
                 }
                 T(Wmo.name(c.code), 13.sp, C.ink, shadow = true, lines = 1)
                 if (size != "S") T("Feels ${Fmt.t(c.feels)} · H ${Fmt.t(w.daily.tmax.at(d))} L ${Fmt.t(w.daily.tmin.at(d))}", 11.sp, C.ink, shadow = true, lines = 1)
             }
-            PixelIcon(c.code, c.isDay, if (size == "S") 1 else 2)
+            if (size == "S") PixelIcon(c.code, c.isDay, 1)
         }
-        if (size == "L") {
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.fillMaxWidth().background(Color(0xA60D0D1A)).padding(6.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Derive.hoursAhead(w, 6).forEachIndexed { k, i -> HourCell(w, i, k == 0) }
-                }
-                Spacer(Modifier.height(4.dp))
-                Derive.days(w, 3).forEach { k -> DayRow(w, k, compact = true) }
-            }
+    }
+    if (size == "L") Column(Modifier.padding(top = sceneH.dp).fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Derive.hoursAhead(w, 6).forEachIndexed { k, i -> HourCell(w, i, k == 0) }
         }
+        Spacer(Modifier.height(2.dp))
+        Derive.days(w, 2).forEach { k -> DayRow(w, k, compact = true) }
     }
 }
 
@@ -189,7 +189,7 @@ fun DayRow(w: com.hootywhooo86.bitweather.data.Weather, k: Int, compact: Boolean
             val segs = max(1, ((e - a) / 4).toInt())
             for (s in 0 until segs) {
                 val f = s.toFloat() / segs
-                drawRect(if (f < 0.33f) C.cyan else if (f < 0.66f) C.yellow else C.orange, Offset(a + (e - a) * s / segs, 0f), Size((e - a) / segs, size.height))
+                drawRect(if (f < 0.33f) C.cyan else if (f < 0.66f) C.yellow else C.orange, Offset(a + (e - a) * s / segs, 0f), Size((e - a) / segs + 0.6f, size.height)) // overlap: no hairline gaps
             }
         }
         T(Fmt.t(D.tmax.at(k)), 12.sp, C.ink, Modifier.width(30.dp))
@@ -267,7 +267,7 @@ private fun DetailsFace(b: WeatherBundle) {
                         row.forEach { (label, value, sub) ->
                             Column(Modifier.width((mw / cols - 4).dp).height(52.dp).background(C.panel2).padding(5.dp)) {
                                 T(label, 10.sp, C.orange, lines = 1)
-                                T(value, 16.sp, C.ink, lines = 1, bold = true)
+                                T(value, 16.sp, C.ink, lines = 1)
                                 T(sub, 10.sp, C.dim, lines = 1)
                             }
                         }

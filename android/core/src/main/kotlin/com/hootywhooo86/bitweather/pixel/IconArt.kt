@@ -19,9 +19,9 @@ object IconArt {
     private val RAY = hexes(0xFFFFE36A, 0xFFFFB52E, 0xFFFF8A1E)
     private val MOON = hexes(0xFFFFFFFF, 0xFFEDE7FF, 0xFFCBC0F4, 0xFF9E92D8)
     private val MOON_LINE = 0xFF483D86.toInt()
-    private val CLOUD = hexes(0xFFFFFFFF, 0xFFEEF1FA, 0xFFD3D9EC, 0xFFA9B2CE)
-    private val CLOUD_DARK = hexes(0xFFC2C8DC, 0xFF9CA4BF, 0xFF7B84A4, 0xFF5D6588)
-    private val DROP = hexes(0xFFDDF4FF, 0xFF84CCFF, 0xFF3A90E6)
+    private val CLOUD = hexes(0xFFFFFFFF, 0xFFF3F6FD, 0xFFDCE4F4, 0xFFBAC6E2, 0xFF94A3CA)
+    private val CLOUD_DARK = hexes(0xFFC4CADC, 0xFFA2AAC2, 0xFF818AA8, 0xFF646D8E, 0xFF4C5474)
+    private val DROP = hexes(0xFFE4F6FF, 0xFF8FD2FF, 0xFF4298EA)
     private val ICE = hexes(0xFFF2FFFF, 0xFFBDF2FF, 0xFF6CC8E8)
     private val FLAKE = hexes(0xFFFFFFFF, 0xFFE4F2FF, 0xFFA9CFF4)
     private val BOLT = hexes(0xFFFFFBC8, 0xFFFFE454, 0xFFFFAE12)
@@ -94,49 +94,44 @@ object IconArt {
         }
     }
 
-    /** A puffy cloud built from overlapping circles; ox/oy/s place and scale it in the 32 grid. */
-    private fun cloud(R: Raster, ox: Double, oy: Double, s: Double, dark: Boolean) {
-        val circles = listOf(Triple(10.0, 19.5, 5.5), Triple(16.5, 14.5, 7.5), Triple(23.5, 18.5, 6.0), Triple(7.0, 22.0, 4.0), Triple(26.0, 22.0, 3.6))
-        val bottom = oy + 25.5 * s
-        val top = oy + 7.0 * s
-        val m = R.mask { x, y ->
-            y + 0.5 <= bottom && (circles.any { (cx, cy, r) -> disc(ox + cx * s, oy + cy * s, r * s, x, y) } ||
-                (x + 0.5 >= ox + 7.0 * s && x + 0.5 <= ox + 27.0 * s && y + 0.5 >= oy + 19.0 * s))
-        }
-        val ramp = if (dark) CLOUD_DARK else CLOUD
-        R.paint(m, { x, y ->
-            val rim = y > 0 && !m[(y - 1) * R.w + x]
-            if (rim) return@paint ramp[0]
-            val t = ((y + 0.5 - top) / (bottom - top)).toFloat() + (x - (ox + 16 * s)).toFloat() / (60f * s.toFloat())
-            Px.ramp(ramp, t * 0.95f + 0.05f, x, y, 0.25f)
-        }) { c, side, _, _ -> if (side == 2) Px.shadow(c, 0.5f) else Px.shadow(c, if (dark) 0.5f else 0.62f) }
+    private val LUMPS = listOf(Puff(6.5, 18.0, 5.2), Puff(12.0, 11.5, 6.6), Puff(18.6, 8.8, 7.4), Puff(24.2, 14.6, 6.4), Puff(13.5, 18.0, 6.5), Puff(20.5, 18.0, 6.5), Puff(27.0, 18.6, 4.6))
+
+    /** A cumulus of lit, overlapping lumps about 31 x 21 pixels at scale 1, with its top-left at (ox, oy). */
+    private fun cloud(R: Raster, ox: Int, oy: Int, s: Double, dark: Boolean) {
+        val w = (32 * s).toInt() + 1; val h = (22 * s).toInt() + 1
+        val px = Puffs.paint(w, h, LUMPS.map { Puff(it.x * s, it.y * s, it.r * s) }, 21.5 * s, if (dark) CLOUD_DARK else CLOUD, ox = ox, oy = oy)
+        val m = R.mask { x, y -> x - ox in 0 until w && y - oy in 0 until h && px[(y - oy) * w + x - ox] != 0 }
+        R.paint(m, { x, y -> px[(y - oy) * w + x - ox] }) { c, side, _, _ -> Px.shadow(c, if (side == 0) 0.6f else 0.46f) }
     }
 
-    private fun drops(R: Raster, list: List<Pair<Int, Int>>, f: Int, len: Int, ramp: IntArray, top: Int = 23) {
-        val span = R.h - top
+    /** Falling drops; each has a light head and a darker tail so it reads on any background. */
+    private fun drops(R: Raster, list: List<Pair<Int, Int>>, f: Int, len: Int, ramp: IntArray) {
+        val top = 22; val span = R.h - top
         for ((x, y0) in list) {
-            val y = top + ((y0 - top + f * 2) % span + span) % span
-            for (k in 0 until len) R[x - (k + y) / 6, y + k] = ramp[minOf(k, ramp.size - 1)]
-        }
-    }
-
-    private fun flakes(R: Raster, list: List<Pair<Int, Int>>, f: Int) {
-        val span = R.h - 22
-        list.forEachIndexed { i, (x0, y0) ->
-            val y = 22 + ((y0 - 22 + f) % span + span) % span
-            val x = x0 + if ((f + i) % 4 < 2) 0 else 1
-            if (i % 2 == 0) {
-                R[x, y] = FLAKE[0]
-                for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) R[x + dx, y + dy] = FLAKE[1]
-                R[x + 1, y + 2] = FLAKE[2]
-            } else {
-                R[x, y] = FLAKE[0]; R[x, y + 1] = FLAKE[2]
+            val y = top + (y0 - top + f * 3) % span
+            for (k in 0 until len) {
+                val py = y + k; val px = x - k / 2
+                if (py >= R.h) break
+                R[px, py] = ramp[(ramp.size - 1 - k * (ramp.size - 1) / (len - 1).coerceAtLeast(1))]
+                if (k == len - 1 && len > 3) R[px + 1, py] = ramp[1]
             }
         }
     }
 
+    private fun flakes(R: Raster, list: List<Pair<Int, Int>>, f: Int) {
+        val top = 22; val span = R.h - top
+        list.forEachIndexed { i, (x0, y0) ->
+            val y = top + (y0 - top + f) % span; val x = x0 + if ((f + i) % 4 < 2) 0 else 1
+            if (i % 2 == 0) {
+                for ((dx, dy) in listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)) R[x + dx, y + dy] = FLAKE[2]
+                for ((dx, dy) in listOf(-2 to 0, 2 to 0, 0 to -2, 0 to 2, -1 to 0, 1 to 0, 0 to -1, 0 to 1)) R[x + dx, y + dy] = FLAKE[1]
+                R[x, y] = FLAKE[0]
+            } else { R[x, y] = FLAKE[0]; R[x + 1, y] = FLAKE[1]; R[x, y + 1] = FLAKE[1]; R[x + 1, y + 1] = FLAKE[2] }
+        }
+    }
+
     private fun bolt(R: Raster) {
-        val path = listOf(17.5 to 20.0, 13.0 to 25.0, 17.5 to 25.0, 12.5 to 31.5)
+        val path = listOf(18.0 to 17.5, 13.5 to 23.5, 18.0 to 23.5, 13.0 to 30.8)
         val m = R.mask { x, y ->
             path.zipWithNext().any { (a, b) ->
                 val (x1, y1) = a; val (x2, y2) = b
@@ -147,37 +142,40 @@ object IconArt {
                 qx * qx + qy * qy <= 1.3
             }
         }
-        R.paint(m, { x, y -> Px.band(BOLT, ((x - 12) / 7f) * 0.7f + ((y - 20) / 12f) * 0.3f) }) { _, _, _, _ -> BOLT_LINE }
+        R.paint(m, { x, y -> Px.band(BOLT, ((x - 12) / 7f) * 0.7f + ((y - 18) / 13f) * 0.3f) }) { _, _, _, _ -> BOLT_LINE }
     }
 
     private fun fog(R: Raster, f: Int) {
-        for ((row, span) in listOf(19 to (3..28), 23 to (6..30), 27 to (2..25))) {
-            for (x in span) {
-                val xx = (x + f) % 32
-                R[xx, row] = FOG[0]; R[xx, row + 1] = if ((x + row) % 2 == 0) FOG[1] else FOG[2]
+        for ((row, x0, len) in listOf(Triple(20, 4, 24), Triple(24, 1, 23), Triple(28, 7, 22))) {
+            val shift = listOf(0, 1, 2, 1)[(f + row / 4) % 4]
+            for (k in 0 until len) {
+                val x = x0 + k + shift
+                if (k in 1 until len - 1) R[x, row] = FOG[0]
+                R[x, row + 1] = FOG[1]
+                if (k in 1 until len - 1) R[x, row + 2] = FOG[2]
             }
         }
     }
 
     private fun draw(kind: String, day: Boolean, f: Int): Raster {
         val R = Raster(SIZE, SIZE)
-        val bob = listOf(0.0, 0.5, 1.0, 0.5)[f]
-        fun sky(cx: Double, cy: Double, r: Double) { if (day) sun(R, cx, cy, r, f) else { moon(R, cx, cy, r + 0.8); stars(R, f) } }
-        val rain = listOf(8 to 24, 13 to 28, 18 to 23, 23 to 27, 27 to 24, 11 to 31, 21 to 31)
-        val drizzle = listOf(9 to 25, 15 to 28, 21 to 24, 26 to 29)
-        val snow = listOf(8 to 25, 15 to 29, 22 to 24, 27 to 30, 12 to 22)
+        val bob = listOf(0, 0, 1, 1)[f]
+        fun sky(cx: Double, cy: Double, r: Double) { if (day) sun(R, cx, cy, r, f) else { stars(R, f); moon(R, cx, cy, r + 0.6) } }
+        val rain = listOf(7 to 23, 12 to 27, 17 to 22, 22 to 26, 27 to 23)
+        val drizzle = listOf(8 to 23, 14 to 27, 20 to 24, 26 to 28)
+        val snow = listOf(8 to 24, 14 to 28, 20 to 24, 26 to 28)
         when (kind) {
-            "mostly" -> { sky(14.0, 13.0, 7.5); cloud(R, 8.0 + bob, 9.5, 0.72, false) }
-            "partly" -> { sky(11.5, 11.0, 7.0); cloud(R, 3.0 + bob, 4.5, 0.95, false) }
-            "cloudy" -> { cloud(R, -4.0 + bob, -4.0, 0.85, true); cloud(R, 2.5, 3.5, 0.95, false) }
-            "fog" -> { cloud(R, 1.0 + bob / 2, -5.0, 0.95, false); fog(R, f) }
-            "drizzle" -> { cloud(R, 0.5, -4.5, 1.0, false); drops(R, drizzle, f, 2, DROP) }
-            "rain" -> { cloud(R, 0.5, -4.5, 1.0, true); drops(R, rain, f, 3, DROP) }
-            "freezing" -> { cloud(R, 0.5, -4.5, 1.0, true); drops(R, drizzle, f, 2, ICE); flakes(R, listOf(24 to 27, 12 to 30), f) }
-            "showers" -> { sky(9.0, 8.5, 5.8); cloud(R, 3.5, -1.5, 0.92, false); drops(R, rain.filter { it.first > 9 }, f, 3, DROP) }
-            "snow" -> { cloud(R, 0.5, -4.5, 1.0, false); flakes(R, snow, f) }
-            "thunder" -> { cloud(R, 0.5, -4.5, 1.0, true); drops(R, listOf(8 to 25, 25 to 26, 28 to 30, 6 to 30), f, 3, DROP); if (f < 2) bolt(R) }
-            else -> sky(16.0, 16.0, 8.5)
+            "mostly" -> { sky(14.5, 13.5, 7.4); cloud(R, 11 + bob, 17, 0.6, false) }
+            "partly" -> { sky(11.5, 11.0, 6.6); cloud(R, 5 + bob, 10, 0.8, false) }
+            "cloudy" -> { cloud(R, 10 - bob, 2, 0.66, true); cloud(R, 1 + bob, 8, 0.88, false) }
+            "fog" -> { cloud(R, 4, 1, 0.76, false); fog(R, f) }
+            "drizzle" -> { drops(R, drizzle, f, 3, DROP); cloud(R, 1, 1, 0.94, false) }
+            "rain" -> { drops(R, rain, f, 5, DROP); cloud(R, 1, 1, 0.94, true) }
+            "freezing" -> { drops(R, listOf(8 to 23, 20 to 25), f, 4, ICE); flakes(R, listOf(14 to 27, 3 to 23, 26 to 26), f); cloud(R, 1, 1, 0.94, true) }
+            "showers" -> { sky(9.5, 9.0, 5.4); drops(R, rain.drop(1), f, 5, DROP); cloud(R, 5, 4, 0.82, false) }
+            "snow" -> { flakes(R, snow, f); cloud(R, 1, 1, 0.94, false) }
+            "thunder" -> { drops(R, listOf(6 to 23, 25 to 25, 21 to 29), f, 4, DROP); cloud(R, 1, 1, 0.94, true); if (f != 2) bolt(R) }
+            else -> sky(16.0, 16.0, 8.4)
         }
         return R
     }
@@ -190,13 +188,14 @@ object IconArt {
         val k = cos(phase * 2 * PI)
         val m = R.mask { x, y -> disc(cx, cy, r, x, y) }
         R.paint(m, { x, y ->
-            val nx = (x + 0.5 - cx) / r
-            val lit = if (phase < 0.5) nx > k else nx < -k
-            if (!lit) return@paint if ((x + y) % 2 == 0) 0xFF2A2A4A.toInt() else 0xFF26263F.toInt()
-            val d = sqrt((x + 0.5 - (cx - 4)).let { it * it } + (y + 0.5 - (cy - 4)).let { it * it }) / (r * 1.7)
-            val c = Px.ramp(MOON, d.toFloat(), x, y, 0.3f)
-            // a few craters
-            if ((x == 12 && y == 13) || (x == 19 && y == 20) || (x == 20 && y == 11) || (x == 13 && y == 22)) MOON[3] else c
+            val nx = (x + 0.5 - cx) / r; val ny = (y + 0.5 - cy) / r
+            val edge = sqrt((1 - ny * ny).coerceAtLeast(0.0))              // the shadow line curves with the ball
+            val lit = if (phase < 0.5) nx > k * edge else nx < -k * edge
+            fun near(a: Double, b: Double, q: Double) = (nx - a) * (nx - a) + (ny - b) * (ny - b) < q * q
+            val sea = near(-0.32, -0.3, 0.34) || near(0.3, -0.12, 0.26) || near(-0.1, 0.42, 0.24) || near(0.42, 0.46, 0.12)
+            if (!lit) return@paint if (sea) 0xFF262844.toInt() else 0xFF30335A.toInt()
+            val d = sqrt((nx + 0.3) * (nx + 0.3) + (ny + 0.35) * (ny + 0.35)) / 1.7
+            if (sea) MOON[if (d < 0.35) 1 else 2].let { Px.mix(it, 0xFF9A90C8.toInt(), 0.35f) } else Px.ramp(MOON, d.toFloat() * 0.85f, x, y, 0.3f)
         }) { _, _, _, _ -> MOON_LINE }
         R.px
     }

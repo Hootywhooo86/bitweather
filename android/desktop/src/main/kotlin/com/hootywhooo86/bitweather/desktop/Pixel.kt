@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -27,11 +30,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,9 @@ import com.hootywhooo86.bitweather.data.Wmo
 import com.hootywhooo86.bitweather.pixel.IconArt
 import com.hootywhooo86.bitweather.pixel.PixelGlyphs
 import com.hootywhooo86.bitweather.pixel.SceneArt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.withContext
 import java.awt.image.BufferedImage
 import kotlin.math.floor
 
@@ -50,17 +56,18 @@ object C {
     val green = Color(0xFF69F0AE); val red = Color(0xFFFF5252); val yellow = Color(0xFFFFEB3B)
 }
 
-val Pixel = FontFamily(
-    Font("fonts/pixelify_sans.ttf", FontWeight.Normal),
-    Font("fonts/pixelify_sans_bold.ttf", FontWeight.Bold),
-)
+/** Jersey 20: detailed pixel lettering whose digits stay clear (2 never looks like Z, nor 5 like S). */
+val Pixel = FontFamily(Font("fonts/jersey20.ttf"))
+
+/** Jersey is a little narrower and shorter than the sizes used here were chosen for. */
+const val FONT_SCALE = 1.18f
 
 @Composable
-fun T(s: String, size: TextUnit = 13.sp, color: Color = C.ink, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE, shadow: Boolean = false, bold: Boolean = false) {
+fun T(s: String, size: TextUnit = 13.sp, color: Color = C.ink, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE, shadow: Boolean = false) {
     BasicText(
         s, modifier,
         style = TextStyle(
-            fontFamily = Pixel, fontSize = size, color = color, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            fontFamily = Pixel, fontSize = size * FONT_SCALE, color = color,
             shadow = if (shadow) Shadow(Color(0xCC0D0D1A), Offset(2f, 2f), 0f) else null,
         ),
         maxLines = lines, overflow = TextOverflow.Ellipsis,
@@ -123,15 +130,17 @@ fun pixels(px: IntArray, w: Int, h: Int): ImageBitmap {
     return img.toComposeImageBitmap()
 }
 
-private val iconCache = HashMap<String, ImageBitmap>()
+private val iconFrames = java.util.concurrent.ConcurrentHashMap<String, List<ImageBitmap>>()
 
-/** A 32-pixel weather icon, animated from the shared frame clock, scaled by a whole number. */
+/** A 32-pixel weather icon, scaled by a whole number. The frame is picked while drawing, so nothing recomposes. */
 @Composable
 fun PixelIcon(code: Int, day: Boolean, scale: Int, modifier: Modifier = Modifier) {
-    val f = if (Model.animate) (Model.frame / 2) % IconArt.FRAMES else 0
     val kind = Wmo.kind(code)
-    val bmp = remember(kind, day, f) { iconCache.getOrPut("$kind$day$f") { pixels(IconArt.icon(kind, day, f), 32, 32) } }
-    Image(bmp, null, modifier.size((32 * scale).dp), filterQuality = FilterQuality.None)
+    val frames = remember(kind, day) { iconFrames.getOrPut("$kind$day") { List(IconArt.FRAMES) { pixels(IconArt.icon(kind, day, it), 32, 32) } } }
+    Canvas(modifier.size((32 * scale).dp)) {
+        val f = if (Model.animate) Model.sprite % frames.size else 0
+        drawImage(frames[f], dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.None)
+    }
 }
 
 @Composable
@@ -140,11 +149,16 @@ fun MoonIcon(phase: Double, scale: Int) {
     Image(bmp, null, Modifier.size((32 * scale).dp), filterQuality = FilterQuality.None)
 }
 
-/** The 128-pixel landscape at a whole-number scale; re-drawn per animation frame. */
+/** The living landscape at a whole-number scale. Frames are painted on a background thread, then shown. */
 @Composable
 fun Scene(spec: SceneArt.Spec, w: Int, h: Int, scale: Int, modifier: Modifier = Modifier) {
-    val f = if (Model.animate) Model.frame else 0
-    val bmp = remember(spec, f, w, h) { pixels(SceneArt.render(w, h, spec, f), w, h) }
-    Image(bmp, null, modifier.size((w * scale).dp, (h * scale).dp), filterQuality = FilterQuality.None)
+    val shown = remember(w, h) { mutableStateOf<ImageBitmap?>(null) }
+    if (Model.animate) LaunchedEffect(spec, w, h) {
+        snapshotFlow { Model.frame }.conflate().collect { f ->
+            shown.value = withContext(Dispatchers.Default) { pixels(SceneArt.render(w, h, spec, f), w, h) }
+        }
+    } else remember(spec, w, h) { shown.value = pixels(SceneArt.render(w, h, spec, 4), w, h) }
+    Canvas(modifier.size((w * scale).dp, (h * scale).dp)) {
+        shown.value?.let { drawImage(it, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.None) }
+    }
 }
-

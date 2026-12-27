@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -203,8 +204,8 @@ private fun AlertsCard(b: WeatherBundle, sz: String) {
             val col = when (x.type) { "warning" -> C.red; "watch" -> C.orange; "custom" -> C.purple; else -> C.yellow }
             Row(Modifier.fillMaxWidth().background(C.panel2).clickable { AppModel.screen = Screen.Alerts(i) }) {
                 // warnings and watches blink like an arcade alarm
-                val blinkOff = animateFx && (x.type == "warning" || x.type == "watch") && AppModel.frame % 8 >= 4
-                Box(Modifier.width(6.dp).height(if (sz == "T") 30.dp else 44.dp).background(if (blinkOff) col.copy(alpha = 0.3f) else col))
+                val alarm = animateFx && (x.type == "warning" || x.type == "watch")
+                Box(Modifier.width(6.dp).height(if (sz == "T") 30.dp else 44.dp).drawBehind { drawRect(if (alarm && AppModel.frame % 8 >= 4) col.copy(alpha = 0.3f) else col) })
                 Column(Modifier.padding(8.dp)) {
                     T(x.title + if (sz != "W" && a.size > 1) "  +${a.size - 1} more" else "", 8.sp, Color.White, lines = 1)
                     if (sz != "T") T(x.name, 7.sp, C.dim, Modifier.padding(top = 4.dp), lines = 2)
@@ -329,10 +330,9 @@ private fun PrecipCard(w: Weather, sz: String) {
 @Composable
 private fun Compass(deg0: Double, speed: String, unit: String, modifier: Modifier = Modifier, gusty: Float = 0.5f) {
     // the arrow sways with the wind — more when gusts are much stronger than the average
-    val swing = if (animateFx) sin(AppModel.frame * 0.7) * (4 + 10 * gusty) else 0.0
-    val deg = deg0 + swing
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
+            val deg = deg0 + if (animateFx) sin(AppModel.frame * 0.7) * (4 + 10 * gusty) else 0.0
             val r = min(size.width, size.height) / 2 * 0.86f
             val cx = size.width / 2; val cy = size.height / 2
             for (i in 0 until 16) {

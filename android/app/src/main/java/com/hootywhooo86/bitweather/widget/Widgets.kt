@@ -27,8 +27,9 @@ import com.hootywhooo86.bitweather.pixel.PixelIcons
 import com.hootywhooo86.bitweather.pixel.SceneArt
 import com.hootywhooo86.bitweather.ui.MainActivity
 import com.hootywhooo86.bitweather.work.UpdateWorker
-import java.text.DateFormat
-import java.util.Date
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -38,14 +39,21 @@ abstract class BaseWidget : AppWidgetProvider() {
     abstract val kind: String
 
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
-        Prefs.init(ctx)
-        ids.forEach { Widgets.render(ctx, mgr, it, kind) }
-        if (!Repo.isFresh(Repo.cached(ctx, Prefs.home().id))) runCatching { UpdateWorker.now(ctx) }
+        background {
+            Prefs.init(ctx)
+            ids.forEach { Widgets.render(ctx, mgr, it, kind) }
+            if (!Repo.isFresh(Repo.cached(ctx, Prefs.home().id))) runCatching { UpdateWorker.now(ctx) }
+        }
     }
 
     override fun onAppWidgetOptionsChanged(ctx: Context, mgr: AppWidgetManager, id: Int, newOptions: Bundle) {
-        Prefs.init(ctx)
-        Widgets.render(ctx, mgr, id, kind)
+        background { Prefs.init(ctx); Widgets.render(ctx, mgr, id, kind) }
+    }
+
+    /** Drawing takes a moment: do it off the main thread, keeping the process alive until it's done. */
+    private fun background(work: () -> Unit) {
+        val done = goAsync()
+        CoroutineScope(Dispatchers.Default).launch { try { work() } finally { done?.finish() } }
     }
 }
 
@@ -61,6 +69,7 @@ object Widgets {
     )
     private val defaults = mapOf("now" to (250 to 110), "hourly" to (250 to 110), "daily" to (250 to 180), "details" to (110 to 110))
 
+    @Synchronized
     fun updateAll(ctx: Context) {
         val mgr = AppWidgetManager.getInstance(ctx)
         providers.forEach { (k, cls) ->
@@ -120,7 +129,7 @@ class WidgetPainter(
         private var font: Typeface? = null
     }
 
-    private val tf: Typeface = font ?: (runCatching { ResourcesCompat.getFont(ctx, R.font.pixelify_sans) }.getOrNull() ?: Typeface.MONOSPACE).also { font = it }
+    private val tf: Typeface = font ?: (runCatching { ResourcesCompat.getFont(ctx, R.font.jersey20) }.getOrNull() ?: Typeface.MONOSPACE).also { font = it }
     private val tp = Paint().apply { typeface = tf; isAntiAlias = false }
     private val fp = Paint().apply { isAntiAlias = false }
     private val pad = 10f
@@ -136,29 +145,30 @@ class WidgetPainter(
     /** Text drawn over the landscape gets a hard pixel shadow so it stays readable. */
     private var onScene = false
 
-    private fun panel(scene: SceneArt.Spec? = null) {
+    /** The widget's frame. With a [scene], the landscape fills the top [artH] dp and the rest is a plain panel. */
+    private fun panel(scene: SceneArt.Spec? = null, artH: Float = H) {
         fp.color = EDGE
         c.drawPath(stair(0f, 0f, W, H, 2f), fp)
         val inner = stair(2f, 2f, W - 2f, H - 2f, 2f)
-        if (scene == null) {
-            fp.color = BG; c.drawPath(inner, fp)
-        } else {
+        if (scene == null || artH < H) { fp.color = BG; c.drawPath(inner, fp) }
+        if (scene != null) {
             // the 128-pixel landscape, each art pixel drawn as exactly k x k screen pixels
-            val wPx = (W - 4f) * pxPerDp; val hPx = (H - 4f) * pxPerDp
+            val wPx = (W - 4f) * pxPerDp; val hPx = ((if (artH < H) artH - 2f else H - 4f)) * pxPerDp
             val k = maxOf(1, Math.round(wPx / 128f))
             val sw = (wPx / k).toInt() + 1; val sh = (hPx / k).toInt() + 1
             val bmp = Bitmap.createBitmap(SceneArt.render(sw, sh, scene, frame * 3), sw, sh, Bitmap.Config.ARGB_8888)
-            c.save(); c.clipPath(inner)
+            c.save(); c.clipPath(inner); if (artH < H) c.clipRect(0f, 0f, W, artH)
             c.drawBitmap(bmp, null, RectF(2f, 2f, 2f + sw * k / pxPerDp, 2f + sh * k / pxPerDp), Paint().apply { isFilterBitmap = false })
             c.restore()
+            if (artH < H) box(2f, artH, W - 2f, artH + 2f, EDGE)
             onScene = true
         }
     }
 
     private fun box(l: Float, t: Float, r: Float, b: Float, color: Int) { fp.color = color; c.drawRect(l, t, r, b, fp) }
 
-    // Pixelify is narrower than the old 8x8 font, so sizes in the old scale are bumped
-    private fun px(size: Float) = size * 1.45f
+    // Jersey is narrower than the original 8x8 font, so sizes in that scale are bumped
+    private fun px(size: Float) = size * 1.75f
 
     private fun width(s: String, size: Float): Float { tp.textSize = px(size); return tp.measureText(s) }
 
@@ -198,7 +208,7 @@ class WidgetPainter(
         val total = bounds.right + u + 3 * u
         val sx = if (align == 0) x - total / 2 else x
         text(num, sx, top, size, INK, shadow = true)
-        val dx = sx + bounds.right + u; val dy = top + size * 0.875f + bounds.top
+        val dx = sx + bounds.right + u; val dy = top
         for ((col, off) in listOf(0x73000000 to size * 0.12f, INK to 0f)) {
             fp.color = col
             c.drawRect(dx + off, dy + off, dx + 3 * u + off, dy + u + off, fp)
@@ -217,54 +227,6 @@ class WidgetPainter(
         for (gy in 0 until g.h) for (gx in 0 until g.w) if (g.on[gy * g.w + gx]) c.drawRect(x + gx * u, y + gy * u, x + (gx + 1) * u, y + (gy + 1) * u, fp)
     }
 
-    private fun rnd(i: Int, salt: Int): Float {
-        val v = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453
-        return (v - Math.floor(v)).toFloat()
-    }
-
-    /** Static pixel weather in the sky: snowflakes, rain streaks or night stars, snapped to a 3dp grid. */
-    private fun skyFx(b: WeatherBundle) {
-        val k = Wmo.kind(b.weather.current.code); val day = b.weather.current.isDay
-        val u = 3f
-        fun q(v: Float) = floor(v / u) * u
-        c.save(); c.clipPath(stair(3f, 3f, W - 3f, H - 3f, 3f))
-        // Particles fall within repeating bands so the 4-frame loop is seamless (4 steps = one band).
-        fun fall(count: Int, step: Float, w: Float, h: Float, color: Int) {
-            val band = 4 * step
-            var t = 0
-            while (t * band < H) {
-                for (i in 0 until count) {
-                    fp.color = color
-                    val x = q(rnd(i, 1 + t * 7) * W)
-                    val y = t * band + q((rnd(i, 2 + t * 7) * band + frame * step) % band)
-                    c.drawRect(x, y, x + w, y + h, fp)
-                }
-                t++
-            }
-        }
-        when {
-            k == "snow" -> fall((W * 6 * u / 900).toInt().coerceAtLeast(2), 2 * u, u, u, 0xB3FFFFFF.toInt())
-            k in setOf("rain", "drizzle", "showers", "thunder", "freezing") ->
-                fall((W * 12 * u / 1100).toInt().coerceAtLeast(2), 4 * u, u, 3 * u, 0x804FC3F7.toInt())
-            !day -> for (i in 0 until (W * H / 1400).toInt()) {
-                // stars twinkle: each frame a slightly different set is lit
-                if (rnd(i, 20 + frame) < 0.3f) continue
-                fp.color = if (i % 3 == 0) 0xE6FFFFFF.toInt() else 0x73FFFFFF; val x = q(rnd(i, 1) * W); val y = q(rnd(i, 2) * H * 0.7f)
-                c.drawRect(x, y, x + u, y + u, fp)
-            }
-        }
-        c.restore()
-    }
-
-    /** CRT scanlines over the whole widget, like the 128bit landing page. */
-    private fun scanlines() {
-        c.save(); c.clipPath(stair(0f, 0f, W, H, 2f))
-        fp.color = 0x0E000000
-        var y = 0f
-        while (y < H) { c.drawRect(0f, y, W, y + 1.5f, fp); y += 3f }
-        c.restore()
-    }
-
     /** 32-pixel icon snapped to a whole-number scale (centred in the requested square). */
     private fun icon(code: Int, day: Boolean, x: Float, y: Float, size: Float) {
         val k = maxOf(1, Math.round(size * pxPerDp / 32f))
@@ -272,20 +234,7 @@ class WidgetPainter(
         PixelIcons.draw(c, PixelIcons.grid(Wmo.kind(code), day, frame), x + (size - s) / 2, y + (size - s) / 2, s)
     }
 
-    private fun skyFor(b: WeatherBundle): IntArray {
-        val cur = b.weather.current
-        val k = Wmo.kind(cur.code)
-        return when {
-            !cur.isDay -> intArrayOf(0xFF0B0B24.toInt(), 0xFF141436.toInt(), 0xFF1D1D4A.toInt(), 0xFF28285E.toInt())
-            k == "clear" || k == "mostly" -> intArrayOf(0xFF1E3A8A.toInt(), 0xFF2850B0.toInt(), 0xFF3A6AD0.toInt(), 0xFF5A8AE6.toInt())
-            k == "partly" -> intArrayOf(0xFF283593.toInt(), 0xFF3949AB.toInt(), 0xFF5463B8.toInt(), 0xFF7280C4.toInt())
-            k == "thunder" -> intArrayOf(0xFF1A1030.toInt(), 0xFF2A1A48.toInt(), 0xFF3A2860.toInt(), 0xFF4A3878.toInt())
-            k == "snow" -> intArrayOf(0xFF4A5578.toInt(), 0xFF5D6890.toInt(), 0xFF7480A6.toInt(), 0xFF8E98BA.toInt())
-            else -> intArrayOf(0xFF2C3350.toInt(), 0xFF3A4266.toInt(), 0xFF4A547A.toInt(), 0xFF5C668E.toInt())
-        }
-    }
-
-    private fun updated(b: WeatherBundle) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(b.fetchedAt)) + if (b.stale) "*" else ""
+    private fun updated(b: WeatherBundle) = Fmt.time(b.fetchedAt) + if (b.stale) "*" else ""
 
     // ---------------------------------------------------------------- widgets
     fun draw(kind: String, b: WeatherBundle?) {
@@ -298,7 +247,6 @@ class WidgetPainter(
         when (kind) {
             "now" -> now(b); "hourly" -> hourly(b); "daily" -> daily(b); else -> details(b)
         }
-        scanlines()
     }
 
     private fun header(title: String, b: WeatherBundle, color: Int = ORANGE, pin: Boolean = false) {
@@ -312,65 +260,54 @@ class WidgetPainter(
 
     private fun now(b: WeatherBundle) {
         val w = b.weather; val cur = w.current; val D = w.daily; val d = w.d0()
-        panel(SceneArt.specFor(w))
+        val tiny = W < 160 || H < 95
+        // tall enough for a forecast? then the picture keeps the top and the numbers get a clean panel below
+        val roomy = H >= 174
+        val artH = if (roomy) (H * 0.42f).coerceIn(112f, 176f).coerceAtMost(H - 62f) else H
+        panel(SceneArt.specFor(b), artH)
         val alerts = Derive.allAlerts(b)
-        var y = pad
-        // header: place + time
         header(b.place.name.uppercase(), b, INK, pin = b.place.gps)
-        y += 14f
+        var y = pad + 14f
         if (alerts.isNotEmpty() && H >= 100) {
             val a = alerts[0]
             val col = when (a.type) { "warning" -> RED; "watch" -> ORANGE; "custom" -> PURPLE; else -> YELLOW }
             // warnings and watches blink (every other frame dims the stripe)
             val blink = (a.type == "warning" || a.type == "watch") && frame % 2 == 1
-            box(pad, y, W - pad, y + 14, 0xCC0D0D1A.toInt()); box(pad, y, pad + 4, y + 14, if (blink) (col and 0x00FFFFFF) or 0x4D000000 else col)
-            text("! " + a.title + if (alerts.size > 1) " +${alerts.size - 1}" else "", pad + 8, y + 3, 7f, INK, maxW = W - 2 * pad - 12)
+            box(pad, y, W - pad, y + 14, 0xD90D0D1A.toInt()); box(pad, y, pad + 4, y + 14, if (blink) (col and 0x00FFFFFF) or 0x4D000000 else col)
+            text("! " + a.title + if (alerts.size > 1) " +${alerts.size - 1}" else "", pad + 8, y + 3.5f, 7f, INK, maxW = W - 2 * pad - 12)
             y += 18f
         }
-        val tiny = W < 160 || H < 95
-        val mainH = if (tiny) H - y - pad else min(76f, H - y - pad)
-        val iconS = min(mainH, if (tiny) 48f else 68f)
-        icon(cur.code, cur.isDay, pad, y + (mainH - iconS) / 2, iconS)
-        val tx = pad + iconS + 8
-        val tempSize = if (tiny) min(22f, mainH * 0.5f) else min(30f, mainH * 0.4f)
+        val room = artH - y - pad
+        val hiLo = "H ${Fmt.t(D.tmax.at(d))}  L ${Fmt.t(D.tmin.at(d))}"
         if (tiny) {
-            bigTemp(cur.temp, tx, y + (mainH - tempSize) / 2 - 4, tempSize)
-            text("${Fmt.t(D.tmax.at(d))}/${Fmt.t(D.tmin.at(d))}", tx, y + (mainH + tempSize) / 2 + 2, 7f, INK, maxW = W - tx - pad)
+            val size = min(24f, room - 12f).coerceAtLeast(12f)
+            bigTemp(cur.temp, pad, y, size)
+            icon(cur.code, cur.isDay, W - pad - 30, y - 2, 30f)
+            text(hiLo, pad, y + size + 5, 7f, INK, maxW = W - 2 * pad)
             return
         }
-        var ty = y + max(0f, (mainH - (tempSize + 36)) / 2)
-        val tw = bigTemp(cur.temp, tx, ty, tempSize)
-        val rx = tx + tw + 12
-        if (W - rx > 70) {
-            text("H ${Fmt.t(D.tmax.at(d))}", rx, ty + 2, 8f, INK)
-            text("L ${Fmt.t(D.tmin.at(d))}", rx, ty + 14, 8f, INK)
+        val size = min(34f, room - 24f)
+        bigTemp(cur.temp, pad, y + 2, size)
+        text(Wmo.name(cur.code), pad, y + size + 7, 9f, INK, maxW = W * 0.62f)
+        text("Feels ${Fmt.t(cur.feels)}  $hiLo", pad, y + size + 19, 7f, INK, maxW = W * 0.72f)
+        if (!roomy) return
+        onScene = false
+        y = artH + 9
+        // hourly strip
+        val stripH = 50f
+        val n = floor((W - 2 * pad) / 44f).toInt().coerceIn(1, 12)
+        val cw = (W - 2 * pad) / n
+        Derive.hoursAhead(w, n).forEachIndexed { k, i ->
+            val cx = pad + cw * k + cw / 2
+            text(Fmt.t(w.hourly.temp.at(i)), cx, y, 8f, INK, 0)
+            icon(w.hourly.code.at(i), w.hourly.isDay.at(i) == 1, cx - 12f, y + 11, 24f)
+            text(if (k == 0) "Now" else Fmt.clock(w.hourly.time[i]), cx, y + 39, 7f, if (k == 0) ORANGE else DIM, 0)
         }
-        ty += tempSize + 8
-        text(Wmo.name(cur.code), tx, ty, 8f, INK, maxW = W - tx - pad)
-        ty += 13
-        text("Feels ${Fmt.t(cur.feels)}  ${Fmt.w(cur.wind)} ${Fmt.compass8(cur.windDir)}", tx, ty, 7f, 0xD9FFFFFF.toInt(), maxW = W - tx - pad)
-        y += mainH + 10
-        // hourly strip if there's room
-        if (H - y - pad >= 54) {
-            val stripH = 52f
-            // dark glass behind the strip so it reads over the landscape
-            box(pad - 4, y - 3, W - pad + 4, y + stripH - 2, 0xA60D0D1A.toInt())
-            val n = floor((W - 2 * pad) / 44f).toInt().coerceIn(1, 12)
-            val cw = (W - 2 * pad) / n
-            val hrs = Derive.hoursAhead(w, n)
-            hrs.forEachIndexed { k, i ->
-                val cx = pad + cw * k + cw / 2
-                text(Fmt.t(w.hourly.temp.at(i)), cx, y + 2, 8f, INK, 0)
-                val s = 24f
-                icon(w.hourly.code.at(i), w.hourly.isDay.at(i) == 1, cx - s / 2, y + 13, s)
-                text(if (k == 0) "Now" else Fmt.clock(w.hourly.time[i]), cx, y + 41, 7f, if (k == 0) ORANGE else DIM, 0)
-            }
-            y += stripH + 8
-        }
-        // daily rows if there's still room
-        if (H - y - pad >= 40) {
-            box(pad - 4, y - 1, W - pad + 4, H - pad + 3, 0xA60D0D1A.toInt())
-            dailyRows(w, pad, y + 2, W - pad, H - pad, 20f)
+        y += stripH + 6
+        // days, if there's still room
+        if (H - y - pad >= 36) {
+            box(pad, y - 4, W - pad, y - 3, EDGE)
+            dailyRows(w, pad, y, W - pad, H - pad + 2, 20f)
         }
     }
 
@@ -464,14 +401,14 @@ class WidgetPainter(
             val h = H - pad - top
             Derive.days(w, n).forEachIndexed { k, i ->
                 val l = pad + cw * k + 2; val r = l + cw - 4
-                fp.color = EDGE; c.drawRoundRect(RectF(l, top, r, top + h), 10f, 10f, fp)
-                fp.color = PANEL2; c.drawRoundRect(RectF(l + 2, top + 2, r - 2, top + h - 2), 8f, 8f, fp)
+                fp.color = EDGE; c.drawPath(stair(l, top, r, top + h, 2f), fp)
+                fp.color = PANEL2; c.drawPath(stair(l + 1.5f, top + 1.5f, r - 1.5f, top + h - 1.5f, 2f), fp)
                 val cx = (l + r) / 2
                 text(Fmt.t(D.tmax.at(i)), cx, top + 6, 8f, INK, 0)
                 text(Fmt.t(D.tmin.at(i)), cx, top + 17, 7f, DIM, 0)
                 val s = min(22f, h - 52)
                 if (s > 8) icon(D.code.at(i), true, cx - s / 2, top + 28, s)
-                text(if (i == w.d0()) "Tdy" else Fmt.dow(D.time[i]), cx, top + h - 12, 7f, INK, 0)
+                text(if (i == w.d0()) "Today" else Fmt.dow(D.time[i]), cx, top + h - 12, 7f, INK, 0)
             }
             return
         }

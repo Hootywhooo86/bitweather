@@ -3,6 +3,8 @@ package com.hootywhooo86.bitweather.pixel
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 
 /** Android side of the shared pixel art: turns the 32x32 icons and 128-pixel scenes into crisp bitmaps. */
 object PixelIcons {
@@ -44,7 +46,9 @@ object PixelIcons {
     /** Raw 1:1 bitmap — scale it up with nearest-neighbour filtering. */
     fun raw(g: IntArray): Bitmap { val n = side(g); return Bitmap.createBitmap(g, n, n, Bitmap.Config.ARGB_8888) }
 
-    /** A 128-pixel scene as a 1:1 bitmap. */
-    fun scene(w: Int, h: Int, spec: SceneArt.Spec, frame: Int): Bitmap =
-        Bitmap.createBitmap(SceneArt.render(w, h, spec, frame), w, h, Bitmap.Config.ARGB_8888)
+    private val sheets = java.util.concurrent.ConcurrentHashMap<String, List<ImageBitmap>>()
+
+    /** All animation frames of an icon, shared by every place that shows it. */
+    fun frames(kind: String, day: Boolean): List<ImageBitmap> =
+        sheets.getOrPut("$kind$day") { List(FRAMES) { raw(grid(kind, day, it)).asImageBitmap() } }
 }

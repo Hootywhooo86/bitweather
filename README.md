@@ -39,14 +39,15 @@ Download **Bitweather-Windows-1.0.N.msi** from [Releases](https://github.com/Hoo
 
 ## Android app (`android/`) — the real app
 
-Native Kotlin app (Jetpack Compose) with **real home-screen widgets**, drawn as detailed 128-pixel art: a landscape scene, 32×32 shaded icons and the Pixelify Sans font. The art comes from `android/core/` and is shared with the Windows app. Install the APK from **[Releases](https://github.com/Hootywhooo86/bitweather/releases/latest)**. Every push that changes `android/` builds a new signed APK there.
+Native Kotlin app (Jetpack Compose) with **real home-screen widgets**, drawn as detailed 128-pixel art: a landscape scene, 32×32 shaded icons and the Jersey 20 font. The art comes from `android/core/` and is shared with the Windows app. Install the APK from **[Releases](https://github.com/Hootywhooo86/bitweather/releases/latest)**. Every push that changes `android/` builds a new signed APK there.
 
+- **Scenes that match where you are:** a mountain lake with a campsite, a prairie farm, a city skyline or a coast with a lighthouse. It is worked out once per place from Open-Meteo terrain heights and town population (`Landscape.kt`), and mountains show behind a city or coast that has them. Weather, time of day, season, wind and the moon all change the picture.
 - **Home-screen widgets** (long-press home screen → Widgets → Bitweather), all resizable. Each one redraws pixel-perfect for its size:
   - **Now:** temperature, conditions and alerts. Make it bigger to add an hourly strip, then the 10-day forecast.
   - **Hourly:** a forecast strip. Make it taller to add a temperature chart.
   - **10-day:** pills when it's short, range-bar rows when it's tall.
   - **Details:** a grid of wind, humidity, UV, air quality, sun, pressure, precipitation and visibility tiles that fills whatever size you give it.
-- **Current location:** the app opens on where you are. Location and weather refresh every 15 minutes in the background (WorkManager), so widgets follow you. This needs "Allow all the time" location access.
+- **Current location:** the app opens on where you are. Location and weather refresh every 10 minutes in the background, so widgets follow you. This needs "Allow all the time" location access.
 - **In the app:** every card from the screenshots in 4 sizes (✎ to resize, reorder, remove or add), unlimited saved places with search (swipe to switch), a day detail view, alerts, an animated radar, units, and custom alert thresholds.
 - **Notifications:** official alerts (Environment Canada / US NWS) plus custom alerts (each sent once), a pop-up forecast every 6 hours (set by an alarm), and **app updates** (it checks GitHub Releases and taps through to the new APK).
 - **Build locally:** `cd android && ./gradlew assembleRelease` (needs the Android SDK). `./gradlew testDebugUnitTest` renders widget and screen previews into `android/app/build/previews/`.

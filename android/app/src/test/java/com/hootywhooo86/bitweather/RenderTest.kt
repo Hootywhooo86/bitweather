@@ -110,6 +110,20 @@ class RenderTest {
         assertTrue("tick ~10 min out, was $delta", delta in (10 * 60_000L - 30_000L)..(10 * 60_000L + 30_000L))
     }
 
+    /** Moving out of signal range must not wipe the forecast the widgets are showing. */
+    @Test
+    fun movingWithoutSignalKeepsTheOldForecast() = kotlinx.coroutines.runBlocking {
+        val old = Prefs.DEFAULT_PLACE.copy(id = "gps", gps = true, lat = 53.6, lon = -116.4)
+        Prefs.places = mutableListOf(old)
+        val saved = WeatherBundle(old, System.currentTimeMillis(), bundle.weather, null, emptyList())
+        File(File(ctx.filesDir, "weather").apply { mkdirs() }, "gps.json").writeText(saved.toJson().toString())
+        val far = android.location.Location("test").apply { latitude = 0.0; longitude = 0.0 }
+        val (_, moved) = com.hootywhooo86.bitweather.data.Repo.apply(ctx, far, select = false)
+        assertTrue(moved)
+        assertNotNull("forecast kept until a new one arrives", com.hootywhooo86.bitweather.data.Repo.cached(ctx, "gps"))
+        Unit
+    }
+
     @Test
     fun animationFrames() {
         // every icon kind, day and night, all 4 frames

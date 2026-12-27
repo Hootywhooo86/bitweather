@@ -12,13 +12,22 @@ object Api {
     private const val UA = "Bitweather-Android (github.com/Hootywhooo86/bitweather)"
     const val REPO = "Hootywhooo86/bitweather"
 
+    private class Busy(code: Int, url: String) : IOException("HTTP $code for $url")
+
+    /** Download [url]. A server that is briefly busy gets asked again after a short pause. */
     fun bytes(url: String, timeoutMs: Int = 15000): ByteArray {
+        for (pause in longArrayOf(1500, 4000)) try { return once(url, timeoutMs) } catch (_: Busy) { Thread.sleep(pause) }
+        return once(url, timeoutMs)
+    }
+
+    private fun once(url: String, timeoutMs: Int): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeoutMs
         c.readTimeout = timeoutMs
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Accept", "application/json, application/geo+json, image/png, */*")
         try {
+            if (c.responseCode == 429 || c.responseCode == 503) throw Busy(c.responseCode, url)
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode} for $url")
             return c.inputStream.use { it.readBytes() }
         } finally {

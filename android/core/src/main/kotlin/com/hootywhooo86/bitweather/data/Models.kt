@@ -38,28 +38,52 @@ fun parseInstant(s: String?): Instant? {
 data class Place(
     val id: String, val name: String, val admin: String = "", val country: String = "", val cc: String = "",
     val lat: Double, val lon: Double, val gps: Boolean = false,
+    /** The [Landscape] around this place; blank until it has been looked up. */
+    val land: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("admin", admin).put("country", country)
-        .put("cc", cc).put("lat", lat).put("lon", lon).put("gps", gps)
+        .put("cc", cc).put("lat", lat).put("lon", lon).put("gps", gps).put("land", land)
+
+    /** Close enough that a forecast for one is a forecast for the other (about 1 km). */
+    fun near(o: Place) = Math.abs(lat - o.lat) <= 0.01 && Math.abs(lon - o.lon) <= 0.01
+
+    /** This place with its landscape filled in: from the last forecast here if known, otherwise looked up once. */
+    fun withLandscape(last: Place?): Place {
+        val known = last?.takeIf { near(it) && it.land.isNotEmpty() }?.land
+        return copy(land = known ?: Landscape.lookup(this)?.toString().orEmpty())
+    }
 
     val subtitle: String get() = listOf(admin, country).filter { it.isNotBlank() }.joinToString(", ")
 
     companion object {
         fun from(o: JSONObject) = Place(
             o.getString("id"), o.optString("name", "Place"), o.optString("admin"), o.optString("country"),
-            o.optString("cc"), o.getDouble("lat"), o.getDouble("lon"), o.optBoolean("gps"),
+            o.optString("cc"), o.getDouble("lat"), o.getDouble("lon"), o.optBoolean("gps"), o.optString("land"),
         )
     }
 }
 
 data class Alert(
     val type: String, val title: String, val name: String, val text: String,
-    val until: String? = null, val src: String? = null, val key: String = "$title|$name|$until",
+    val until: String? = null, val src: String? = null, /** Identifies the alert for "notify once". Leaves out [until]: agencies extend a warning by re-issuing it. */
+    val key: String = "$OFFICIAL$title|$name",
 ) {
     fun toJson(): JSONObject = JSONObject().put("type", type).put("title", title).put("name", name).put("text", text)
         .put("until", until ?: JSONObject.NULL).put("src", src ?: JSONObject.NULL).put("key", key)
 
     companion object {
+        const val OFFICIAL = "o|"
+
+        /**
+         * Which of [active] are new, given the keys already [seen]. Keys of official alerts that have ended are
+         * forgotten, so the same kind of warning next week notifies again.
+         */
+        fun takeNew(active: List<Alert>, seen: MutableSet<String>): List<Alert> {
+            val now = active.mapTo(HashSet()) { it.key }
+            seen.removeAll { it.startsWith(OFFICIAL) && it !in now }
+            return active.filter { seen.add(it.key) }
+        }
+
         fun from(o: JSONObject) = Alert(
             o.optString("type"), o.optString("title"), o.optString("name"), o.optString("text"),
             o.optString("until").takeIf { !o.isNull("until") && it.isNotEmpty() },
@@ -85,6 +109,8 @@ class Hourly(o: JSONObject) {
     val code = o.iArr("weather_code"); val pressure = o.dArr("pressure_msl"); val vis = o.dArr("visibility")
     val wind = o.dArr("wind_speed_10m"); val windDir = o.dArr("wind_direction_10m"); val gust = o.dArr("wind_gusts_10m")
     val uv = o.dArr("uv_index"); val isDay = o.iArr("is_day")
+    /** [time] as naive epoch ms, parsed once: "which hour is it now" is asked many times per frame. */
+    val ms = LongArray(time.size) { naive(time[it]) }
 }
 
 class Daily(o: JSONObject) {
@@ -96,11 +122,15 @@ class Daily(o: JSONObject) {
     val snowSum = o.dArr("snowfall_sum"); val popMax = o.iArr("precipitation_probability_max")
     val windMax = o.dArr("wind_speed_10m_max"); val gustMax = o.dArr("wind_gusts_10m_max")
     val windDir = o.dArr("wind_direction_10m_dominant")
+    val sunriseMs = LongArray(sunrise.size) { runCatching { naive(sunrise[it]) }.getOrDefault(0L) }
+    val sunsetMs = LongArray(sunset.size) { runCatching { naive(sunset[it]) }.getOrDefault(0L) }
+    val dayMs = LongArray(time.size) { naive(time[it]) }
 }
 
 class Weather(val raw: String) {
     private val o = JSONObject(raw)
     val utcOffset: Int = o.optInt("utc_offset_seconds")
+    val latitude: Double = o.optDouble("latitude", 53.6)
     val current = Current(o.optJSONObject("current") ?: JSONObject())
     val hourly = Hourly(o.optJSONObject("hourly") ?: JSONObject())
     val daily = Daily(o.optJSONObject("daily") ?: JSONObject())
@@ -109,20 +139,14 @@ class Weather(val raw: String) {
     fun nowLocal(): Long = System.currentTimeMillis() + utcOffset * 1000L
 
     /** Index of the hourly slot that contains now. */
-    fun i0(): Int {
-        val now = nowLocal()
-        val i = hourly.time.indexOfFirst { naive(it) > now } - 1
-        return when {
-            i >= 0 -> i
-            hourly.time.isNotEmpty() && i == -2 -> hourly.time.size - 1
-            else -> 0
-        }
-    }
+    fun i0(): Int = lastAtOrBefore(hourly.ms, nowLocal())
 
     /** Index of today in the daily arrays. */
-    fun d0(): Int {
-        val today = Instant.ofEpochMilli(nowLocal()).toString().substring(0, 10)
-        return daily.time.indexOf(today).coerceAtLeast(0)
+    fun d0(): Int = lastAtOrBefore(daily.dayMs, nowLocal())
+
+    private fun lastAtOrBefore(ms: LongArray, now: Long): Int {
+        val i = ms.binarySearch(now)
+        return (if (i >= 0) i else -i - 2).coerceIn(0, maxOf(0, ms.size - 1))
     }
 }
 
@@ -133,7 +157,7 @@ class Air(val raw: String) {
     val usAqi = c.d("us_aqi"); val pm25 = c.d("pm2_5"); val pm10 = c.d("pm10"); val o3 = c.d("ozone")
     val no2 = c.d("nitrogen_dioxide"); val so2 = c.d("sulphur_dioxide"); val co = c.d("carbon_monoxide")
     private val h = o.optJSONObject("hourly") ?: JSONObject()
-    val hTime = h.sArr("time"); val hPm25 = h.dArr("pm2_5"); val hO3 = h.dArr("ozone"); val hNo2 = h.dArr("nitrogen_dioxide")
+    val hTime = h.sArr("time"); val hMs = LongArray(hTime.size) { naive(hTime[it]) }; val hPm25 = h.dArr("pm2_5"); val hO3 = h.dArr("ozone"); val hNo2 = h.dArr("nitrogen_dioxide")
 }
 
 /** Everything we know about one place, as cached on disk. */

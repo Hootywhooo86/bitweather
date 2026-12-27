@@ -72,7 +72,7 @@ private fun Sheet(title: String, content: @Composable () -> Unit) {
 private fun Field(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, number: Boolean = false) {
     BasicTextField(
         value, onChange, modifier.background(C.panel, pixelShape(8.dp)).border(2.dp, C.edge, pixelShape(8.dp)).padding(12.dp),
-        textStyle = TextStyle(fontFamily = Pixel, fontSize = 10.sp, color = Color.White),
+        textStyle = TextStyle(fontFamily = Pixel, fontSize = 10.sp * PIXEL_SCALE, color = Color.White),
         cursorBrush = SolidColor(C.purple), singleLine = true,
         keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Text) else KeyboardOptions.Default,
         decorationBox = { inner -> Box { if (value.isEmpty()) T(placeholder, 10.sp, C.mute); inner() } },
@@ -199,7 +199,7 @@ fun SettingsScreen(act: MainActivity) {
             else if (!bg) PxButton("ALLOW ALL THE TIME", primary = true) { act.requestBackgroundLocation() }
             PxButton("BATTERY: LET IT RUN") { act.openBatterySettings() }
         }
-        Note("Your location syncs when you open the app and every 15 minutes in the background, so widgets show where you are. Background location needs \"Allow all the time\". If updates stop, set Bitweather's battery use to Unrestricted.")
+        Note("Your location syncs when you open the app and every 10 minutes in the background, so widgets show where you are. Background location needs \"Allow all the time\". If updates stop, set Bitweather's battery use to Unrestricted.")
 
         Section("NOTIFICATIONS")
         val allowed = Notifier.allowed(ctx)
@@ -263,6 +263,7 @@ private fun Threshold(label: String, unit: String, value: Double?, set: (Double?
 // ---------------------------------------------------------------- day detail & alerts
 @Composable
 fun DayScreen(k: Int) {
+    @Suppress("UNUSED_VARIABLE") val tick = AppModel.tick
     val ctx = LocalContext.current
     val b = Repo.cached(ctx, Prefs.active().id) ?: return Sheet("DAY") { T("No data", 9.sp) }
     val w = b.weather; val D = w.daily
@@ -312,6 +313,7 @@ fun DayScreen(k: Int) {
 
 @Composable
 fun AlertsScreen(focus: Int) {
+    @Suppress("UNUSED_VARIABLE") val tick = AppModel.tick
     val ctx = LocalContext.current
     val b = Repo.cached(ctx, Prefs.active().id)
     Sheet("ALERTS") {

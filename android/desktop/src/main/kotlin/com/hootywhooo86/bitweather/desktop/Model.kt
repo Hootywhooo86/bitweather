@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.hootywhooo86.bitweather.data.Alert
 import com.hootywhooo86.bitweather.data.Api
 import com.hootywhooo86.bitweather.data.Config
 import com.hootywhooo86.bitweather.data.Derive
@@ -41,7 +42,10 @@ object Model {
 
     // ---- reactive state the UI reads
     var tick by mutableIntStateOf(0)
+    /** Animation clock (8 a second). Read it while drawing, not while composing. */
     var frame by mutableIntStateOf(0)
+    /** The slower clock (4 a second) for the weather sprites. */
+    var sprite by mutableIntStateOf(0)
     var loading by mutableStateOf(false)
     var status by mutableStateOf<String?>(null)
     var screen by mutableStateOf("home")
@@ -121,12 +125,14 @@ object Model {
     }
 
     // ---------------------------------------------------------------- weather cache + fetch
-    private val mem = HashMap<String, WeatherBundle>()
+    private val mem = java.util.concurrent.ConcurrentHashMap<String, WeatherBundle>()
     private val lock = Mutex()
 
     private fun file(id: String) = File(weatherDir, id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
 
+    /** The latest forecast for a place. Reading it on screen also subscribes to updates (through [tick]). */
     fun cached(id: String): WeatherBundle? {
+        tick
         mem[id]?.let { return it }
         val f = file(id)
         if (!f.exists()) return null
@@ -137,13 +143,14 @@ object Model {
 
     suspend fun fetch(p: Place, force: Boolean): WeatherBundle? = withContext(Dispatchers.IO) {
         val c = cached(p.id)
-        if (!force && fresh(c)) return@withContext c
+        if (!force && fresh(c) && c!!.place.near(p)) return@withContext c
         coroutineScope {
             val w = async { runCatching { Api.get(Api.forecastUrl(p)) }.getOrNull() }
             val aq = async { runCatching { Api.get(Api.airUrl(p)) }.getOrNull() }
             val al = async { runCatching { Api.alerts(p) }.getOrNull() }
+            val here = async { p.withLandscape(c?.place) }
             val wr = w.await() ?: return@coroutineScope c?.asStale()
-            val b = WeatherBundle(p, System.currentTimeMillis(), Weather(wr),
+            val b = WeatherBundle(here.await(), System.currentTimeMillis(), Weather(wr),
                 aq.await()?.let { runCatching { com.hootywhooo86.bitweather.data.Air(it) }.getOrNull() } ?: c?.air,
                 al.await() ?: c?.alerts ?: emptyList())
             mem[p.id] = b
@@ -168,7 +175,7 @@ object Model {
             if (i >= 0) places[i] = place else places.add(0, place)
             if (firstRun) { places.removeAll { it.id == DEFAULT_PLACE.id }; activeId = "gps"; firstRun = false }
         }
-        if (moved) { mem.remove("gps"); file("gps").delete() }
+        // the old forecast stays until the new one arrives, so widgets never go blank without a connection
         save()
         place
     }
@@ -203,8 +210,7 @@ object Model {
             val hb = fetch(home(), force)
             if (active().id != home().id) fetch(active(), force)
             if (hb != null && !hb.stale) {
-                for (a in Derive.allAlerts(hb)) {
-                    if (!seen.add(a.key)) continue
+                for (a in Alert.takeNew(Derive.allAlerts(hb), seen)) {
                     if (notifyAlerts) out += Triple("${a.title} — ${hb.place.name}", a.name.ifBlank { a.text.take(160) }, true)
                 }
                 val now = System.currentTimeMillis()
@@ -214,7 +220,7 @@ object Model {
                 }
                 save()
             }
-            runCatching { checkUpdate() }
+            withContext(Dispatchers.IO) { runCatching { checkUpdate() } }
             status = if (hb == null) "Could not load weather — check your connection" else if (hb.stale) "Offline — showing saved forecast" else null
         } finally {
             loading = false

@@ -64,6 +64,12 @@ object Fmt {
         val hh = s.substring(11, 13).toInt(); val mm = s.substring(14, 16)
         return "${if (hh % 12 == 0) 12 else hh % 12}${if (mm == "00") "" else ":$mm"}${if (hh < 12) "a" else "p"}"
     }
+    /** A moment on this device's clock (e.g. "updated 21:25"), in the user's 12/24 h format. */
+    fun time(ms: Long): String {
+        val t = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+        return if (u.clock == "24") "%02d:%02d".format(Locale.US, t.hour, t.minute)
+        else "%d:%02d %s".format(Locale.US, if (t.hour % 12 == 0) 12 else t.hour % 12, t.minute, if (t.hour < 12) "am" else "pm")
+    }
     fun dow(date: String): String = runCatching {
         LocalDate.parse(date.take(10)).dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)
     }.getOrDefault("")
@@ -166,7 +172,7 @@ object Derive {
     fun aqhi(air: Air?): Int? {
         air ?: return null
         val now = System.currentTimeMillis() + air.utcOffset * 1000L
-        val k = air.hTime.indexOfFirst { naive(it) > now } - 1
+        val k = air.hMs.indexOfLast { it <= now }
         if (k < 2) return null
         fun avg(a: DoubleArray): Double? = listOf(a.at(k), a.at(k - 1), a.at(k - 2)).filter { !it.isNaN() }.takeIf { it.isNotEmpty() }?.average()
         val o3 = avg(air.hO3) ?: return null; val no2 = avg(air.hNo2) ?: return null; val pm = avg(air.hPm25) ?: return null
@@ -212,7 +218,10 @@ object Derive {
         val days = (ms - ref) / 86400000.0
         val p = (((days % syn) + syn) % syn) / syn
         val names = listOf("New moon", "Waxing crescent", "First quarter", "Waxing gibbous", "Full moon", "Waning gibbous", "Last quarter", "Waning crescent")
-        return Moon(p, names[(p * 8).roundToInt() % 8], ((1 - cos(p * 2 * Math.PI)) / 2 * 100).roundToInt(), (((0.5 - p + 1) % 1) * syn).roundToInt())
+        val name = names[(p * 8).roundToInt() % 8]
+        val toFull = (((0.5 - p + 1) % 1) * syn).roundToInt()
+        // hours past the exact full moon the next one is 29.5 days off, but tonight's still is the full moon
+        return Moon(p, name, ((1 - cos(p * 2 * Math.PI)) / 2 * 100).roundToInt(), if (toFull >= 29) 0 else toFull)
     }
 
     fun visibilityDesc(m: Double) = when { m >= 20000 -> "Perfectly clear"; m >= 10000 -> "Clear"; m >= 4000 -> "Light haze"; m >= 1000 -> "Haze / mist"; else -> "Fog" }

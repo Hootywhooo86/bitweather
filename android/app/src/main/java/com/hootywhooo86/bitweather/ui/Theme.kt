@@ -41,11 +41,11 @@ object C {
     val cyan = Color(0xFF4FC3F7); val green = Color(0xFF69F0AE); val red = Color(0xFFFF5252); val yellow = Color(0xFFFFEB3B)
 }
 
-/** Pixelify Sans: a finer, detailed pixel font (the old 8x8 Press Start was too chunky). */
-val Pixel = FontFamily(Font(R.font.pixelify_sans), Font(R.font.pixelify_sans_bold, androidx.compose.ui.text.font.FontWeight.Bold))
+/** Jersey 20: detailed pixel lettering whose digits stay clear (2 never looks like Z, nor 5 like S). */
+val Pixel = FontFamily(Font(R.font.jersey20))
 
-/** Pixelify is narrower than the old font: sizes given in the old scale are bumped so text stays readable. */
-private const val PIXEL_SCALE = 1.45f
+/** Jersey is narrow: sizes in the app's original scale are bumped so text stays readable. */
+const val PIXEL_SCALE = 1.75f
 
 @Composable
 fun T(
@@ -73,9 +73,14 @@ fun Sym(s: String, size: TextUnit = 14.sp, color: Color = C.ink, modifier: Modif
 
 @Composable
 fun PixelIcon(code: Int, day: Boolean, size: Dp, modifier: Modifier = Modifier) {
-    val f = (AppModel.frame / 2) % PixelIcons.FRAMES
-    val bmp = remember(code, day, f) { PixelIcons.raw(PixelIcons.grid(Wmo.kind(code), day, f)).asImageBitmap() }
-    Image(bmp, null, modifier.size(crisp(size, 32)), filterQuality = FilterQuality.None)
+    // the frame is picked while drawing, so an animated icon never recomposes anything
+    val frames = remember(code, day) { PixelIcons.frames(Wmo.kind(code), day) }
+    androidx.compose.foundation.Canvas(modifier.size(crisp(size, 32))) {
+        drawImage(
+            frames[AppModel.sprite % frames.size], dstSize = androidx.compose.ui.unit.IntSize(this.size.width.toInt(), this.size.height.toInt()),
+            filterQuality = FilterQuality.None,
+        )
+    }
 }
 
 /** Snap a display size so an n-pixel sprite scales by a whole number (every art pixel the same size on screen). */

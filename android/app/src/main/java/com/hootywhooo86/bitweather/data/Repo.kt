@@ -107,17 +107,18 @@ object Repo {
     /** Forecast + air quality + official alerts for one place, cached to disk. */
     suspend fun fetch(ctx: Context, p: Place, force: Boolean = false): WeatherBundle = withContext(Dispatchers.IO) {
         val c = cached(ctx, p.id)
-        if (!force && isFresh(c)) return@withContext c!!
+        if (!force && isFresh(c) && c!!.place.near(p)) return@withContext c
         coroutineScope {
             val w = async { runCatching { Api.get(Api.forecastUrl(p)) } }
             val aq = async { runCatching { Api.get(Api.airUrl(p)) } }
             val al = async { runCatching { Api.alerts(p) } }
+            val here = async { p.withLandscape(c?.place) }
             val wr = w.await().getOrNull()
             if (wr == null) {
                 c?.asStale()?.also { mem[p.id] = it } ?: throw w.await().exceptionOrNull() ?: IllegalStateException("No data")
             } else {
                 val b = WeatherBundle(
-                    p, System.currentTimeMillis(), Weather(wr),
+                    here.await(), System.currentTimeMillis(), Weather(wr),
                     aq.await().getOrNull()?.let { runCatching { Air(it) }.getOrNull() } ?: c?.air,
                     al.await().getOrNull() ?: c?.alerts ?: emptyList(),
                 )
@@ -140,6 +141,7 @@ object Repo {
         val lon = Math.round(loc.longitude * 10000) / 10000.0
         val prev = Prefs.places.firstOrNull { it.gps }
         val moved = prev == null || Math.abs(prev.lat - lat) > 0.01 || Math.abs(prev.lon - lon) > 0.01
+        // The old forecast stays on disk until the new one arrives, so widgets never go blank without signal.
         val place = if (moved) {
             (Api.reverse(lat, lon) ?: Place("gps", "My location", "%.2f, %.2f".format(lat, lon), "", "", lat, lon, true))
                 .copy(id = "gps", lat = lat, lon = lon, gps = true)
@@ -154,7 +156,6 @@ object Repo {
             if (select) Prefs.activeId = "gps"
             Prefs.save()
         }
-        if (moved) drop(ctx, "gps")
         place to moved
     }
 
@@ -165,6 +166,11 @@ object Repo {
         val (place, moved) = apply(ctx, loc, select = false)
         if (!moved) return@withLock
         val hb = runCatching { fetch(ctx, place, force = true) }.getOrNull()
+        publish(ctx, hb)
+    }
+
+    /** Redraw widgets and send notifications, off the main thread so the app never stutters. */
+    private suspend fun publish(ctx: Context, hb: WeatherBundle?) = withContext(Dispatchers.Default) {
         Widgets.updateAll(ctx)
         if (hb != null && !hb.stale) Notifier.process(ctx, hb)
     }
@@ -184,8 +190,7 @@ object Repo {
         val home = Prefs.home()
         val hb = runCatching { fetch(ctx, home, force) }.getOrNull()
         if (foreground && Prefs.activeId != home.id) runCatching { fetch(ctx, Prefs.active(), force) }
-        Widgets.updateAll(ctx)
-        if (hb != null && !hb.stale) Notifier.process(ctx, hb)
+        publish(ctx, hb)
         runCatching { Updates.check(ctx, force = false) }
         hb
     }

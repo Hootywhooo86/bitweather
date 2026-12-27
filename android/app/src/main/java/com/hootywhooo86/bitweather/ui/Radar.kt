@@ -37,8 +37,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.text.DateFormat
-import java.util.Date
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -141,7 +139,7 @@ fun RadarCard(place: Place) {
         if (f != null) Image(f.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
         Row(Modifier.align(Alignment.BottomStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (frames.isNotEmpty()) PxButton(if (playing) "❚❚" else "▶", symbol = true) { playing = !playing }
-            T(f?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.time)) } ?: status, 7.sp, C.ink,
+            T(f?.let { com.hootywhooo86.bitweather.data.Fmt.time(it.time) } ?: status, 7.sp, C.ink,
                 Modifier.background(C.bg.copy(alpha = 0.8f)).padding(6.dp))
         }
         T("© OpenStreetMap · RainViewer", 5.sp, C.dim, Modifier.align(Alignment.BottomEnd).background(C.bg.copy(alpha = 0.7f)).padding(3.dp))

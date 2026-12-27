@@ -49,8 +49,6 @@ import com.hootywhooo86.bitweather.data.Slot
 import com.hootywhooo86.bitweather.data.WeatherBundle
 import com.hootywhooo86.bitweather.data.Wmo
 import com.hootywhooo86.bitweather.data.at
-import java.text.DateFormat
-import java.util.Date
 
 val SIZE_NAMES = mapOf("T" to "THIN", "S" to "SMALL", "W" to "WIDE", "L" to "LARGE")
 
@@ -76,7 +74,7 @@ fun HomeScreen(act: MainActivity) {
             item { Hero(act, place, b) }
             if (Prefs.followGps && !(LocationHelper.hasPermission(ctx) && LocationHelper.hasBackground(ctx))) item { FollowBanner(act) }
             if (b == null) {
-                item { T(if (AppModel.loading) "Reading the skies…" else "No weather yet — pull ⟳ to retry", 9.sp, C.dim, Modifier.padding(24.dp)) }
+                item { T(if (AppModel.loading) "Reading the skies…" else "No weather yet — tap refresh to try again", 9.sp, C.dim, Modifier.padding(24.dp)) }
             } else {
                 items(rows) { row ->
                     Row(Modifier.padding(horizontal = 12.dp).padding(top = gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -138,7 +136,7 @@ private fun TopBar(act: MainActivity, place: Place, b: WeatherBundle?) {
             }
             val upd = when {
                 AppModel.loading && b == null -> "Loading…"
-                b != null -> "${if (place.admin.isNotBlank()) place.admin + " · " else ""}Updated ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(b.fetchedAt))}${if (b.stale) " (offline)" else " · every 10 min"}"
+                b != null -> "${if (place.admin.isNotBlank()) place.admin + " · " else ""}Updated ${Fmt.time(b.fetchedAt)}${if (b.stale) " (offline)" else " · every 10 min"}"
                 else -> ""
             }
             T(upd, 7.sp, C.dim, Modifier.padding(top = 6.dp), lines = 1)
@@ -155,8 +153,9 @@ private fun Hero(act: MainActivity, place: Place, b: WeatherBundle?) {
     val shape = pixelShape(12.dp)
     var drag = 0f
     // the 128-pixel landscape, re-drawn each animation frame (rain, snow, drifting clouds, smoke, lightning)
-    val spec = remember(b?.fetchedAt) { b?.weather?.let { SceneArt.specFor(it) } ?: SceneArt.Spec("partly", true, 0.4, 0f, false, 0.3) }
-    val frame = AppModel.frame
+    // re-read every minute or so while open: the sun moves even when the forecast doesn't
+    val minute = AppModel.minute
+    val spec = remember(b?.fetchedAt, minute) { b?.let { SceneArt.specFor(it) } ?: SceneArt.Spec("partly", true, 0.4, 0f, false, 0.3) }
     Column(
         Modifier.padding(horizontal = 12.dp).fillMaxWidth()
             .background(Color.Black, shape).padding(bottom = 2.dp)
@@ -168,15 +167,8 @@ private fun Hero(act: MainActivity, place: Place, b: WeatherBundle?) {
                 ) { _, d -> drag += d }
             },
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(128f / 72f)) {
-            // about 128 art pixels across, each drawn as exactly k x k screen pixels
-            val d = androidx.compose.ui.platform.LocalDensity.current
-            val widthPx = with(d) { maxWidth.toPx() }
-            val k = kotlin.math.max(1, kotlin.math.round(widthPx / 128f).toInt())
-            val sw = (widthPx / k).toInt(); val sh = (with(d) { maxHeight.toPx() } / k).toInt() + 1
-            val scene = remember(spec, frame, sw, sh) { PixelIcons.scene(sw, sh, spec, frame).asImageBitmap() }
-            Image(scene, null, Modifier.size(with(d) { (sw * k).toDp() }, with(d) { (sh * k).toDp() }),
-                contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+        Box(Modifier.fillMaxWidth().aspectRatio(128f / 72f)) {
+            SceneView(spec, Modifier.fillMaxSize())
             if (b != null) {
                 val c = b.weather.current
                 Column(Modifier.padding(start = 14.dp, top = 10.dp)) {

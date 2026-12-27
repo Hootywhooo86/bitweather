@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.hootywhooo86.bitweather.R
+import com.hootywhooo86.bitweather.data.Alert
 import com.hootywhooo86.bitweather.data.Api
 import com.hootywhooo86.bitweather.data.Derive
 import com.hootywhooo86.bitweather.data.Prefs
@@ -71,8 +72,7 @@ object Notifier {
         val where = b.place.name
         val w = b.weather
         synchronized(Prefs) {
-            for (a in alerts) {
-                if (!Prefs.seen.add(a.key)) continue
+            for (a in Alert.takeNew(alerts, Prefs.seen)) {
                 if (!Prefs.notifyAlerts) continue
                 val nb = NotificationCompat.Builder(ctx, CH_ALERTS)
                     .setSmallIcon(R.drawable.ic_stat_bw)

@@ -8,6 +8,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -76,12 +82,37 @@ fun BigTemp(text: String, size: androidx.compose.ui.unit.TextUnit, color: Color 
     }
 }
 
-/** CRT scanlines like the 128bit landing page. */
-fun Modifier.scanlines(alpha: Float = 0.05f) = drawWithContent {
-    drawContent()
-    val line = 1.dp.toPx(); val gap = 3.dp.toPx()
-    var y = 0f
-    while (y < size.height) { drawRect(Color.Black.copy(alpha = alpha), Offset(0f, y), Size(size.width, line)); y += gap }
+/**
+ * The living landscape. Frames are painted on a background thread into one of two bitmaps, then flipped in while
+ * drawing: the screen never waits for the art and nothing recomposes.
+ */
+@Composable
+fun SceneView(spec: com.hootywhooo86.bitweather.pixel.SceneArt.Spec, modifier: Modifier = Modifier) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        // about 128 art pixels across, each drawn as exactly k x k screen pixels
+        val wPx = with(density) { maxWidth.toPx() }; val hPx = with(density) { maxHeight.toPx() }
+        val k = maxOf(1, kotlin.math.round(wPx / 128f).toInt())
+        val w = kotlin.math.ceil(wPx / k).toInt(); val h = kotlin.math.ceil(hPx / k).toInt()
+        val pages = remember(w, h) { List(2) { android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888) } }
+        val images = remember(pages) { pages.map { it.asImageBitmap() } }
+        val shown = remember(pages) { androidx.compose.runtime.mutableIntStateOf(-1) }
+        if (animateFx) androidx.compose.runtime.LaunchedEffect(spec, pages) {
+            androidx.compose.runtime.snapshotFlow { AppModel.frame }.conflate().collect { f ->
+                val next = shown.intValue + 1
+                withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    pages[next % 2].setPixels(com.hootywhooo86.bitweather.pixel.SceneArt.render(w, h, spec, f), 0, w, 0, 0, w, h)
+                }
+                shown.intValue = next
+            }
+        } else remember(spec, pages) {
+            pages[0].setPixels(com.hootywhooo86.bitweather.pixel.SceneArt.render(w, h, spec, 4), 0, w, 0, 0, w, h); shown.intValue = 0
+        }
+        Canvas(Modifier.fillMaxSize().clipToBounds()) {
+            val i = shown.intValue
+            if (i >= 0) drawImage(images[i % 2], dstSize = androidx.compose.ui.unit.IntSize(w * k, h * k), filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+        }
+    }
 }
 
 private fun rnd(i: Int, salt: Int): Float {
@@ -151,20 +182,13 @@ fun PixelWipe(key: Any, modifier: Modifier = Modifier) {
 
 /** Retro loading bar: a block bouncing along while weather refreshes. */
 @Composable
-fun PixelLoadingBar(modifier: Modifier = Modifier) {
+fun PixelLoadingBar(modifier: Modifier = Modifier) = Canvas(modifier.height(6.dp)) {
     val n = 24
-    val frame = com.hootywhooo86.bitweather.ui.AppModel.frame
-    val pos = frame % (2 * n - 2)
+    val pos = AppModel.frame % (2 * n - 2)
     val head = if (pos < n) pos else 2 * n - 2 - pos
-    androidx.compose.foundation.layout.Row(modifier, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp)) {
-        for (i in 0 until n) {
-            val d = kotlin.math.abs(i - head)
-            androidx.compose.foundation.layout.Box(
-                Modifier.weight(1f).size(6.dp)
-                    .then(Modifier.drawWithContent {
-                        drawRect(if (d == 0) C.orange else if (d == 1) C.purple else C.edge)
-                    }),
-            )
-        }
+    val cell = size.width / n
+    for (i in 0 until n) {
+        val d = kotlin.math.abs(i - head)
+        drawRect(if (d == 0) C.orange else if (d == 1) C.purple else C.edge, Offset(i * cell, 0f), Size(cell - 2.dp.toPx(), size.height))
     }
 }

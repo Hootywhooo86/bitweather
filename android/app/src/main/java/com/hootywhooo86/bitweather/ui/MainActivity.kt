@@ -35,6 +35,8 @@ import com.hootywhooo86.bitweather.data.Prefs
 import com.hootywhooo86.bitweather.data.Repo
 import com.hootywhooo86.bitweather.notify.Notifier
 import com.hootywhooo86.bitweather.widget.Widgets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -54,8 +56,12 @@ object AppModel {
     var toast by mutableStateOf<String?>(null)
     var screen by mutableStateOf<Screen>(Screen.Home)
     var editing by mutableStateOf(false)
-    /** Animation frame (ticks ~8x a second) shared by every animated pixel sprite. */
+    /** Animation clock (8 a second). Read it while drawing, not while composing, so only pixels are redone. */
     var frame by mutableIntStateOf(0)
+    /** The slower clock (4 a second) for the weather sprites. */
+    var sprite by mutableIntStateOf(0)
+    /** Counts minutes while the app is open, so the sky keeps up with the clock. */
+    var minute by mutableIntStateOf(0)
     /** Bumped when you swipe to another place, to play the pixel wipe. */
     var wipe by mutableIntStateOf(0)
     fun bump() { tick++ }
@@ -67,7 +73,7 @@ class MainActivity : ComponentActivity() {
     private val locationPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.none { it } && res.keys.any { it.contains("LOCATION") }) {
             if (Prefs.firstRun) { Prefs.firstRun = false; Prefs.save() }
-            AppModel.say("Location is off — tap ☰ to add places")
+            AppModel.say("Location is off — open the menu to add places")
         }
         refresh(force = true)
     }
@@ -113,7 +119,7 @@ class MainActivity : ComponentActivity() {
         locationPerms.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
-    /** "Allow all the time" so widgets follow you every 15 minutes while the app is closed. */
+    /** "Allow all the time" so widgets follow you every 10 minutes while the app is closed. */
     fun requestBackgroundLocation() {
         if (!LocationHelper.hasPermission(this)) { requestLocation(); return }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) backgroundPerm.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -154,11 +160,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var redraw: Job? = null
+
     /** Called after settings/layout changes: persist, redraw widgets. */
     fun changed(refetch: Boolean = false) {
         Prefs.save()
         AppModel.bump()
-        Widgets.updateAll(this)
+        // drawing widgets is work for a background thread; quick repeated taps only redraw once
+        redraw?.cancel()
+        redraw = lifecycleScope.launch(Dispatchers.Default) { delay(250); Widgets.updateAll(applicationContext) }
         if (refetch) refresh(false)
     }
 }
@@ -169,7 +179,7 @@ fun Root(act: MainActivity) {
     BackHandler(enabled = screen != Screen.Home || AppModel.editing) {
         if (AppModel.editing) AppModel.editing = false else AppModel.screen = Screen.Home
     }
-    Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding().scanlines()) {
+    Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) {
         when (screen) {
             Screen.Home -> HomeScreen(act)
             Screen.Places -> PlacesScreen(act)
@@ -179,7 +189,10 @@ fun Root(act: MainActivity) {
         }
         PixelWipe(screen.javaClass.simpleName + (screen as? Screen.Day)?.index + AppModel.wipe, Modifier.fillMaxSize())
         if (animateFx) LaunchedEffect(Unit) {
-            while (true) { delay(125); AppModel.frame++ }
+            // stops when the app is off screen, so it costs nothing in the background
+            act.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) { delay(125); AppModel.frame++; if (AppModel.frame % 480 == 0) AppModel.minute++; if (AppModel.frame % 2 == 0) AppModel.sprite++ }
+            }
         }
         AppModel.toast?.let { msg ->
             LaunchedEffect(msg) { delay(3200); AppModel.toast = null }

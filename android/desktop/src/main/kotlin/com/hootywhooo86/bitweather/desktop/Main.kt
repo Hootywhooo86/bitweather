@@ -31,14 +31,19 @@ fun main(args: Array<String>) {
             }
         }
         // animation clock (8 frames a second) for icons, landscape, rain and snow
-        LaunchedEffect(Unit) { while (true) { delay(125); if (Model.animate) Model.frame++ } }
+        // it only runs while there is something on screen to animate
+        val visible = Model.mainOpen || Model.widgets.isNotEmpty()
+        LaunchedEffect(visible) {
+            while (visible) { delay(125); if (Model.animate) { Model.frame++; if (Model.frame % 2 == 0) Model.sprite++ } }
+        }
         // the 10-minute update: location, weather, widgets, alerts
         LaunchedEffect(Unit) {
             while (true) {
                 Model.cycle(force = false, relocate = true).forEach { (title, msg, alert) ->
                     tray.sendNotification(Notification(title, msg, if (alert) Notification.Type.Warning else Notification.Type.Info))
                 }
-                delay(Model.UPDATE_MS)
+                // offline (or the PC just woke up)? try again soon instead of waiting the full 10 minutes
+                delay(if (Model.status != null) 60_000L else Model.UPDATE_MS)
             }
         }
 
